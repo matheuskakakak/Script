@@ -1,0 +1,876 @@
+--// Hub Hub v2 | ESP + Aimbot + Customização
+--// ESP feito com GUI (cravado no jogador), mira customizável, cores dos botões do Roblox
+
+local Players = game:GetService("Players")
+local UIS = game:GetService("UserInputService")
+local RunService = game:GetService("RunService")
+local CoreGui = game:GetService("CoreGui")
+local TweenService = game:GetService("TweenService")
+local LP = Players.LocalPlayer
+local Camera = workspace.CurrentCamera
+
+local env = (getgenv and getgenv()) or _G
+if env.HubHubCleanup then pcall(env.HubHubCleanup) end
+
+local parentGui = (gethui and gethui()) or CoreGui
+local connections = {}
+local running = true
+
+local function connect(signal, fn)
+    local c = signal:Connect(fn)
+    table.insert(connections, c)
+    return c
+end
+
+--// ================= CONFIGURAÇÕES =================
+local RED = Color3.fromRGB(255, 60, 60)
+local WHITE = Color3.fromRGB(255, 255, 255)
+
+local S = {
+    -- ESP
+    ESP = false, Linha = false, Esqueleto = false, Caixa = false, Vida = false,
+    EspCor = WHITE, AjusteY = 0,
+    -- Aimbot
+    Aimbot = false, MostrarFov = true, FovTam = 150, FovCor = WHITE,
+    Forca = 35, Parte = "Cabeça", Time = true, Parede = true,
+    -- Mira
+    MiraOn = false, MiraEstilo = "Cruz", MiraTam = 14, MiraEsp = 2, MiraGap = 4, MiraCor = WHITE,
+    -- Roblox UI
+    JoyOn = false, JoyCor = RED,
+    PuloOn = false, PuloCor = RED,
+    ChatOn = false, ChatCor = RED,
+    LogoOn = false, LogoCor = RED,
+}
+
+local SWATCHES = {
+    Color3.fromRGB(255, 60, 60),   -- vermelho
+    Color3.fromRGB(255, 150, 50),  -- laranja
+    Color3.fromRGB(255, 230, 60),  -- amarelo
+    Color3.fromRGB(70, 220, 100),  -- verde
+    Color3.fromRGB(60, 220, 230),  -- ciano
+    Color3.fromRGB(70, 130, 255),  -- azul
+    Color3.fromRGB(160, 90, 255),  -- roxo
+    Color3.fromRGB(255, 100, 200), -- rosa
+    Color3.fromRGB(255, 255, 255), -- branco
+}
+
+local COLOR_KEYS = {"EspCor", "FovCor", "MiraCor", "JoyCor", "PuloCor", "ChatCor", "LogoCor"}
+
+--// ================= HELPERS =================
+local function new(class, props, parent)
+    local o = Instance.new(class)
+    for k, v in pairs(props) do o[k] = v end
+    o.Parent = parent
+    return o
+end
+
+local function corner(o, r) return new("UICorner", {CornerRadius = UDim.new(0, r)}, o) end
+
+local function stroke(o, color, thick, transp)
+    return new("UIStroke", {Color = color, Thickness = thick or 1, Transparency = transp or 0.5}, o)
+end
+
+local ACCENT = Color3.fromRGB(125, 110, 255)
+local ACCENT2 = Color3.fromRGB(70, 160, 255)
+
+local gui = new("ScreenGui", {
+    Name = "HubHub", ResetOnSpawn = false, IgnoreGuiInset = true, DisplayOrder = 999,
+}, parentGui)
+
+local function makeDraggable(handle, target, onTap)
+    local dragging, moved, startPos, basePos = false, false, nil, nil
+    connect(handle.InputBegan, function(input)
+        if input.UserInputType == Enum.UserInputType.MouseButton1
+            or input.UserInputType == Enum.UserInputType.Touch then
+            dragging, moved = true, false
+            startPos, basePos = input.Position, target.Position
+            input.Changed:Connect(function()
+                if input.UserInputState == Enum.UserInputState.End then
+                    dragging = false
+                    if not moved and onTap then onTap() end
+                end
+            end)
+        end
+    end)
+    connect(UIS.InputChanged, function(input)
+        if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement
+            or input.UserInputType == Enum.UserInputType.Touch) then
+            local d = input.Position - startPos
+            if d.Magnitude > 6 then moved = true end
+            if moved then
+                target.Position = UDim2.new(basePos.X.Scale, basePos.X.Offset + d.X,
+                    basePos.Y.Scale, basePos.Y.Offset + d.Y)
+            end
+        end
+    end)
+end
+
+--// ================= CAMADAS (ficam atrás do painel) =================
+local espLayer = new("Frame", {
+    Name = "ESPLayer", Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, Active = false,
+}, gui)
+
+local fovCircle = new("Frame", {
+    Name = "FOV", AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5),
+    BackgroundTransparency = 1, Visible = false, Active = false,
+}, gui)
+corner(fovCircle, 9999)
+local fovStroke = stroke(fovCircle, WHITE, 2, 0.15)
+
+local cross = new("Frame", {
+    Name = "Mira", AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5),
+    Size = UDim2.fromOffset(0, 0), BackgroundTransparency = 1, Visible = false, Active = false,
+}, gui)
+
+--// ================= JANELA =================
+local vs = Camera.ViewportSize
+local W = math.min(540, vs.X - 30)
+local H = math.min(310, vs.Y - 30)
+
+local panel = new("Frame", {
+    Name = "Painel", AnchorPoint = Vector2.new(0.5, 0.5),
+    Position = UDim2.fromScale(0.5, 0.5), Size = UDim2.fromOffset(W, H),
+    BackgroundColor3 = Color3.fromRGB(12, 12, 20), BackgroundTransparency = 0.3,
+    BorderSizePixel = 0,
+}, gui)
+corner(panel, 16)
+local panelStroke = stroke(panel, WHITE, 1.5, 0.3)
+new("UIGradient", {Color = ColorSequence.new(ACCENT, ACCENT2), Rotation = 45}, panelStroke)
+new("UIGradient", {
+    Color = ColorSequence.new(Color3.fromRGB(30, 25, 55), Color3.fromRGB(10, 12, 22)),
+    Rotation = 90,
+}, panel)
+
+local SIDE = 140
+local sidebar = new("Frame", {
+    Size = UDim2.new(0, SIDE, 1, 0), BackgroundColor3 = Color3.fromRGB(8, 8, 14),
+    BackgroundTransparency = 0.55, BorderSizePixel = 0,
+}, panel)
+corner(sidebar, 16)
+
+local logo = new("TextLabel", {
+    Size = UDim2.fromOffset(34, 34), Position = UDim2.fromOffset(12, 12),
+    BackgroundColor3 = ACCENT, Text = "H", TextColor3 = WHITE,
+    Font = Enum.Font.GothamBlack, TextSize = 20,
+}, sidebar)
+corner(logo, 10)
+new("UIGradient", {Color = ColorSequence.new(ACCENT, ACCENT2), Rotation = 45}, logo)
+
+new("TextLabel", {
+    Size = UDim2.new(1, -56, 0, 18), Position = UDim2.fromOffset(52, 12),
+    BackgroundTransparency = 1, Text = "Hub Hub", TextColor3 = WHITE,
+    Font = Enum.Font.GothamBold, TextSize = 15, TextXAlignment = Enum.TextXAlignment.Left,
+}, sidebar)
+new("TextLabel", {
+    Size = UDim2.new(1, -56, 0, 14), Position = UDim2.fromOffset(52, 30),
+    BackgroundTransparency = 1, Text = "v2.0 • " .. LP.DisplayName,
+    TextColor3 = Color3.fromRGB(170, 170, 190), Font = Enum.Font.Gotham, TextSize = 10,
+    TextXAlignment = Enum.TextXAlignment.Left, TextTruncate = Enum.TextTruncate.AtEnd,
+}, sidebar)
+
+local tabList = new("Frame", {
+    Size = UDim2.new(1, -16, 1, -70), Position = UDim2.fromOffset(8, 62),
+    BackgroundTransparency = 1,
+}, sidebar)
+new("UIListLayout", {Padding = UDim.new(0, 6)}, tabList)
+
+local content = new("Frame", {
+    Size = UDim2.new(1, -SIDE, 1, 0), Position = UDim2.fromOffset(SIDE, 0),
+    BackgroundTransparency = 1,
+}, panel)
+
+local header = new("Frame", {Size = UDim2.new(1, 0, 0, 42), BackgroundTransparency = 1}, content)
+
+local pageTitle = new("TextLabel", {
+    Size = UDim2.new(1, -100, 1, 0), Position = UDim2.fromOffset(16, 0),
+    BackgroundTransparency = 1, Text = "ESP", TextColor3 = WHITE,
+    Font = Enum.Font.GothamBold, TextSize = 17, TextXAlignment = Enum.TextXAlignment.Left,
+}, header)
+
+local function headerBtn(text, xOff)
+    local b = new("TextButton", {
+        Size = UDim2.fromOffset(28, 28), Position = UDim2.new(1, xOff, 0.5, -14),
+        BackgroundColor3 = Color3.fromRGB(40, 40, 60), BackgroundTransparency = 0.45,
+        Text = text, TextColor3 = WHITE, Font = Enum.Font.GothamBold,
+        TextSize = 15, AutoButtonColor = false,
+    }, header)
+    corner(b, 8)
+    return b
+end
+local minBtn = headerBtn("–", -72)
+local closeBtn = headerBtn("×", -38)
+
+makeDraggable(header, panel)
+makeDraggable(sidebar, panel)
+
+--// Páginas e abas
+local pages, tabBtns = {}, {}
+
+local function newPage(name)
+    local p = new("ScrollingFrame", {
+        Size = UDim2.new(1, -20, 1, -52), Position = UDim2.fromOffset(10, 44),
+        BackgroundTransparency = 1, BorderSizePixel = 0, ScrollBarThickness = 3,
+        ScrollBarImageColor3 = ACCENT, CanvasSize = UDim2.new(),
+        AutomaticCanvasSize = Enum.AutomaticSize.Y, Visible = false,
+    }, content)
+    new("UIListLayout", {Padding = UDim.new(0, 6)}, p)
+    new("UIPadding", {PaddingBottom = UDim.new(0, 6)}, p)
+    pages[name] = p
+    return p
+end
+
+local function selectTab(name)
+    for n, p in pairs(pages) do
+        local on = (n == name)
+        p.Visible = on
+        TweenService:Create(tabBtns[n], TweenInfo.new(0.15), {
+            BackgroundTransparency = on and 0.35 or 0.85,
+            BackgroundColor3 = on and ACCENT or WHITE,
+        }):Play()
+    end
+    pageTitle.Text = name
+end
+
+local function newTab(name, icon)
+    local b = new("TextButton", {
+        Size = UDim2.new(1, 0, 0, 36), BackgroundColor3 = WHITE,
+        BackgroundTransparency = 0.85, Text = "", AutoButtonColor = false,
+    }, tabList)
+    corner(b, 10)
+    new("TextLabel", {
+        Size = UDim2.fromOffset(24, 36), Position = UDim2.fromOffset(8, 0),
+        BackgroundTransparency = 1, Text = icon, TextSize = 15, Font = Enum.Font.GothamBold,
+        TextColor3 = WHITE,
+    }, b)
+    new("TextLabel", {
+        Size = UDim2.new(1, -40, 1, 0), Position = UDim2.fromOffset(36, 0),
+        BackgroundTransparency = 1, Text = name, TextSize = 14, Font = Enum.Font.GothamMedium,
+        TextColor3 = WHITE, TextXAlignment = Enum.TextXAlignment.Left,
+    }, b)
+    tabBtns[name] = b
+    connect(b.MouseButton1Click, function() selectTab(name) end)
+end
+
+--// ================= COMPONENTES =================
+local function card(page, title, desc)
+    local f = new("Frame", {
+        Size = UDim2.new(1, -6, 0, 54), BackgroundColor3 = Color3.fromRGB(30, 30, 46),
+        BackgroundTransparency = 0.45, BorderSizePixel = 0,
+    }, page)
+    corner(f, 10)
+    stroke(f, WHITE, 1, 0.88)
+    new("TextLabel", {
+        Size = UDim2.new(0.5, -12, 0, 18), Position = UDim2.fromOffset(12, 9),
+        BackgroundTransparency = 1, Text = title, TextColor3 = WHITE,
+        Font = Enum.Font.GothamBold, TextSize = 13, TextXAlignment = Enum.TextXAlignment.Left,
+    }, f)
+    new("TextLabel", {
+        Size = UDim2.new(0.5, -12, 0, 16), Position = UDim2.fromOffset(12, 28),
+        BackgroundTransparency = 1, Text = desc or "", TextColor3 = Color3.fromRGB(165, 165, 185),
+        Font = Enum.Font.Gotham, TextSize = 10, TextXAlignment = Enum.TextXAlignment.Left,
+        TextTruncate = Enum.TextTruncate.AtEnd,
+    }, f)
+    return f
+end
+
+local function addSection(page, text)
+    new("TextLabel", {
+        Size = UDim2.new(1, -6, 0, 20), BackgroundTransparency = 1, Text = text,
+        TextColor3 = ACCENT2, Font = Enum.Font.GothamBold, TextSize = 12,
+        TextXAlignment = Enum.TextXAlignment.Left,
+    }, page)
+end
+
+local function addToggle(page, title, desc, key)
+    local f = card(page, title, desc)
+    local sw = new("TextButton", {
+        Size = UDim2.fromOffset(42, 22), Position = UDim2.new(1, -54, 0.5, -11),
+        Text = "", AutoButtonColor = false, BackgroundColor3 = Color3.fromRGB(70, 70, 90),
+    }, f)
+    corner(sw, 11)
+    local knob = new("Frame", {
+        Size = UDim2.fromOffset(18, 18), Position = UDim2.fromOffset(2, 2),
+        BackgroundColor3 = WHITE,
+    }, sw)
+    corner(knob, 9)
+    local function refresh()
+        local on = S[key]
+        TweenService:Create(sw, TweenInfo.new(0.15), {
+            BackgroundColor3 = on and ACCENT or Color3.fromRGB(70, 70, 90)}):Play()
+        TweenService:Create(knob, TweenInfo.new(0.15), {
+            Position = on and UDim2.fromOffset(22, 2) or UDim2.fromOffset(2, 2)}):Play()
+    end
+    refresh()
+    connect(sw.MouseButton1Click, function()
+        S[key] = not S[key]
+        refresh()
+    end)
+end
+
+local function addSlider(page, title, desc, key, min, max, step)
+    local f = card(page, title, desc)
+    local holder = new("Frame", {
+        Size = UDim2.fromOffset(190, 24), Position = UDim2.new(1, -202, 0.5, -12),
+        BackgroundTransparency = 1,
+    }, f)
+    local val = new("TextLabel", {
+        Size = UDim2.fromOffset(40, 24), BackgroundTransparency = 1,
+        TextColor3 = WHITE, Font = Enum.Font.GothamMedium, TextSize = 12,
+        TextXAlignment = Enum.TextXAlignment.Left,
+    }, holder)
+    local bar = new("Frame", {
+        Size = UDim2.fromOffset(140, 5), Position = UDim2.fromOffset(46, 9),
+        BackgroundColor3 = Color3.fromRGB(70, 70, 95), BorderSizePixel = 0,
+    }, holder)
+    corner(bar, 3)
+    local fill = new("Frame", {BackgroundColor3 = ACCENT, BorderSizePixel = 0,
+        Size = UDim2.fromScale(0, 1)}, bar)
+    corner(fill, 3)
+    local knob = new("Frame", {
+        Size = UDim2.fromOffset(14, 14), AnchorPoint = Vector2.new(0.5, 0.5),
+        Position = UDim2.fromScale(0, 0.5), BackgroundColor3 = WHITE,
+    }, bar)
+    corner(knob, 7)
+    local hit = new("TextButton", {
+        Size = UDim2.new(1, 16, 0, 24), Position = UDim2.fromOffset(-8, -9),
+        BackgroundTransparency = 1, Text = "",
+    }, bar)
+
+    local function set(v)
+        v = math.clamp(math.floor(v / step + 0.5) * step, min, max)
+        S[key] = v
+        local a = (v - min) / (max - min)
+        fill.Size = UDim2.fromScale(a, 1)
+        knob.Position = UDim2.fromScale(a, 0.5)
+        val.Text = tostring(math.floor(v))
+    end
+    set(S[key])
+
+    local sliding = false
+    local function fromInput(input)
+        local a = math.clamp((input.Position.X - bar.AbsolutePosition.X) / bar.AbsoluteSize.X, 0, 1)
+        set(min + (max - min) * a)
+    end
+    connect(hit.InputBegan, function(input)
+        if input.UserInputType == Enum.UserInputType.MouseButton1
+            or input.UserInputType == Enum.UserInputType.Touch then
+            sliding = true
+            page.ScrollingEnabled = false
+            fromInput(input)
+            input.Changed:Connect(function()
+                if input.UserInputState == Enum.UserInputState.End then
+                    sliding = false
+                    page.ScrollingEnabled = true
+                end
+            end)
+        end
+    end)
+    connect(UIS.InputChanged, function(input)
+        if sliding and (input.UserInputType == Enum.UserInputType.MouseMovement
+            or input.UserInputType == Enum.UserInputType.Touch) then
+            fromInput(input)
+        end
+    end)
+end
+
+local colorRefresh = {}
+
+local function addColors(page, title, desc, key, onPick)
+    local f = card(page, title, desc)
+    local row = new("Frame", {
+        Size = UDim2.fromOffset(9 * 20, 18), Position = UDim2.new(1, -9 * 20 - 10, 0.5, -9),
+        BackgroundTransparency = 1,
+    }, f)
+    new("UIListLayout", {FillDirection = Enum.FillDirection.Horizontal,
+        Padding = UDim.new(0, 2)}, row)
+    local strokes = {}
+    local function refresh()
+        if not key then return end
+        for j, s in ipairs(strokes) do
+            s.Transparency = (S[key] == SWATCHES[j]) and 0 or 1
+        end
+    end
+    for i, c in ipairs(SWATCHES) do
+        local b = new("TextButton", {
+            Size = UDim2.fromOffset(18, 18), BackgroundColor3 = c, Text = "",
+            AutoButtonColor = false,
+        }, row)
+        corner(b, 9)
+        strokes[i] = stroke(b, WHITE, 2, 1)
+        connect(b.MouseButton1Click, function()
+            if key then S[key] = c end
+            if onPick then onPick(c) end
+            refresh()
+        end)
+    end
+    if key then colorRefresh[key] = refresh end
+    refresh()
+end
+
+local function addCycle(page, title, desc, key, options)
+    local f = card(page, title, desc)
+    local b = new("TextButton", {
+        Size = UDim2.fromOffset(110, 26), Position = UDim2.new(1, -122, 0.5, -13),
+        BackgroundColor3 = Color3.fromRGB(50, 50, 75), BackgroundTransparency = 0.3,
+        Text = S[key] .. "  ⇅", TextColor3 = WHITE,
+        Font = Enum.Font.GothamMedium, TextSize = 12, AutoButtonColor = false,
+    }, f)
+    corner(b, 8)
+    stroke(b, WHITE, 1, 0.8)
+    connect(b.MouseButton1Click, function()
+        local idx = table.find(options, S[key]) or 1
+        S[key] = options[idx % #options + 1]
+        b.Text = S[key] .. "  ⇅"
+    end)
+end
+
+--// ================= MONTA AS ABAS =================
+newTab("ESP", "👁")
+newTab("Aimbot", "🎯")
+newTab("Customizar", "🎨")
+
+-- ESP
+local espPage = newPage("ESP")
+addToggle(espPage, "ESP", "Liga ou desliga todo o ESP", "ESP")
+addToggle(espPage, "ESP Linha", "Linha da tela até o jogador", "Linha")
+addToggle(espPage, "ESP Esqueleto", "Mostra os ossos do jogador", "Esqueleto")
+addToggle(espPage, "ESP Caixa", "Caixa cravada no jogador", "Caixa")
+addToggle(espPage, "ESP Vida", "Barra e número de vida", "Vida")
+addColors(espPage, "Cor do ESP", "Cor das linhas e caixas", "EspCor")
+addSlider(espPage, "Calibrar altura", "Se o ESP ficar fora do lugar", "AjusteY", -80, 80, 1)
+
+-- Aimbot
+local aimPage = newPage("Aimbot")
+addToggle(aimPage, "Aimbot", "Puxa a mira para o alvo no FOV", "Aimbot")
+addToggle(aimPage, "Mostrar FOV", "Desligue para deixar invisível", "MostrarFov")
+addSlider(aimPage, "Tamanho do FOV", "Raio do círculo em pixels", "FovTam", 30, 450, 1)
+addColors(aimPage, "Cor do FOV", "Cor do círculo", "FovCor")
+addSlider(aimPage, "Força da puxada", "Quanto a mira gruda (100 = trava)", "Forca", 1, 100, 1)
+addCycle(aimPage, "Parte do alvo", "Onde a mira vai puxar", "Parte", {"Cabeça", "Corpo"})
+addToggle(aimPage, "Checar time", "Ignora jogadores do seu time", "Time")
+addToggle(aimPage, "Checar parede", "Só mira em quem está visível", "Parede")
+
+-- Customizar
+local custPage = newPage("Customizar")
+addSection(custPage, "TUDO DE UMA VEZ")
+addColors(custPage, "Tudo na mesma cor", "Vermelho = tudo vermelho", nil, function(c)
+    for _, k in ipairs(COLOR_KEYS) do
+        S[k] = c
+        if colorRefresh[k] then colorRefresh[k]() end
+    end
+end)
+
+addSection(custPage, "MIRA NA TELA")
+addToggle(custPage, "Mira", "Mostra uma mira no centro", "MiraOn")
+addCycle(custPage, "Estilo da mira", "Escolha o formato", "MiraEstilo",
+    {"Cruz", "X", "Ponto", "Círculo", "Quadrado", "Cruz+Ponto"})
+addSlider(custPage, "Tamanho da mira", "Tamanho em pixels", "MiraTam", 4, 60, 1)
+addSlider(custPage, "Espessura", "Grossura das linhas", "MiraEsp", 1, 6, 1)
+addSlider(custPage, "Abertura", "Espaço no meio da mira", "MiraGap", 0, 20, 1)
+addColors(custPage, "Cor da mira", "Cor da mira", "MiraCor")
+
+addSection(custPage, "BOTÕES DO ROBLOX")
+addToggle(custPage, "Analógico (andar)", "Muda a cor do botão de andar", "JoyOn")
+addColors(custPage, "Cor do analógico", "Cor do botão de andar", "JoyCor")
+addToggle(custPage, "Botão de pular", "Muda a cor do botão de pular", "PuloOn")
+addColors(custPage, "Cor do pular", "Cor do botão de pular", "PuloCor")
+addToggle(custPage, "Ícone do chat", "Muda a cor do ícone do chat", "ChatOn")
+addColors(custPage, "Cor do chat", "Cor do ícone do chat", "ChatCor")
+addToggle(custPage, "Ícone do Roblox", "Muda a cor do logo/menu", "LogoOn")
+addColors(custPage, "Cor do Roblox", "Cor do logo/menu", "LogoCor")
+
+selectTab("ESP")
+
+--// Bolinha arrastável
+local ball = new("TextButton", {
+    Name = "Bolinha", Size = UDim2.fromOffset(48, 48), Position = UDim2.new(0, 18, 0.5, -24),
+    BackgroundColor3 = ACCENT, BackgroundTransparency = 0.2, Text = "H",
+    TextColor3 = WHITE, Font = Enum.Font.GothamBlack, TextSize = 22, AutoButtonColor = false,
+}, gui)
+corner(ball, 24)
+stroke(ball, WHITE, 2, 0.2)
+new("UIGradient", {Color = ColorSequence.new(ACCENT, ACCENT2), Rotation = 45}, ball)
+
+makeDraggable(ball, ball, function() panel.Visible = not panel.Visible end)
+connect(minBtn.MouseButton1Click, function() panel.Visible = false end)
+
+--// ================= MIRA (crosshair) =================
+local lastSig = ""
+
+local function rebuildCross()
+    cross:ClearAllChildren()
+    local col, t, L, gap, style = S.MiraCor, S.MiraEsp, S.MiraTam, S.MiraGap, S.MiraEstilo
+
+    local function bar(angle)
+        local r = math.rad(angle)
+        local dist = gap + L / 2
+        local f = new("Frame", {
+            AnchorPoint = Vector2.new(0.5, 0.5),
+            Position = UDim2.fromOffset(math.cos(r) * dist, math.sin(r) * dist),
+            Size = UDim2.fromOffset(L, t), Rotation = angle,
+            BackgroundColor3 = col, BorderSizePixel = 0,
+        }, cross)
+        stroke(f, Color3.new(0, 0, 0), 1, 0.5)
+    end
+
+    local function dot()
+        local d = math.max(t * 2, 4)
+        local f = new("Frame", {
+            AnchorPoint = Vector2.new(0.5, 0.5), Size = UDim2.fromOffset(d, d),
+            BackgroundColor3 = col, BorderSizePixel = 0,
+        }, cross)
+        corner(f, 9999)
+        stroke(f, Color3.new(0, 0, 0), 1, 0.5)
+    end
+
+    if style == "Cruz" or style == "Cruz+Ponto" then
+        for _, a in ipairs({0, 90, 180, 270}) do bar(a) end
+    end
+    if style == "X" then
+        for _, a in ipairs({45, 135, 225, 315}) do bar(a) end
+    end
+    if style == "Ponto" or style == "Cruz+Ponto" then dot() end
+    if style == "Círculo" or style == "Quadrado" then
+        local f = new("Frame", {
+            AnchorPoint = Vector2.new(0.5, 0.5), Size = UDim2.fromOffset(L * 2, L * 2),
+            BackgroundTransparency = 1, BorderSizePixel = 0,
+        }, cross)
+        if style == "Círculo" then corner(f, 9999) end
+        stroke(f, col, t, 0)
+    end
+end
+
+--// ================= ESP (GUI cravado) =================
+local R15 = {
+    {"Head", "UpperTorso"}, {"UpperTorso", "LowerTorso"},
+    {"UpperTorso", "LeftUpperArm"}, {"LeftUpperArm", "LeftLowerArm"}, {"LeftLowerArm", "LeftHand"},
+    {"UpperTorso", "RightUpperArm"}, {"RightUpperArm", "RightLowerArm"}, {"RightLowerArm", "RightHand"},
+    {"LowerTorso", "LeftUpperLeg"}, {"LeftUpperLeg", "LeftLowerLeg"}, {"LeftLowerLeg", "LeftFoot"},
+    {"LowerTorso", "RightUpperLeg"}, {"RightUpperLeg", "RightLowerLeg"}, {"RightLowerLeg", "RightFoot"},
+}
+local R6 = {
+    {"Head", "Torso"}, {"Torso", "Left Arm"}, {"Torso", "Right Arm"},
+    {"Torso", "Left Leg"}, {"Torso", "Right Leg"},
+}
+
+local Objects = {}
+
+local function lineFrame()
+    return new("Frame", {
+        AnchorPoint = Vector2.new(0.5, 0.5), BorderSizePixel = 0, Visible = false,
+    }, espLayer)
+end
+
+local function setLine(f, a, b, thick, color)
+    local d = b - a
+    f.Size = UDim2.fromOffset(d.Magnitude, thick)
+    f.Position = UDim2.fromOffset((a.X + b.X) / 2, (a.Y + b.Y) / 2)
+    f.Rotation = math.deg(math.atan2(d.Y, d.X))
+    f.BackgroundColor3 = color
+    f.Visible = true
+end
+
+local function createESP(plr)
+    if plr == LP or Objects[plr] then return end
+    local o = {}
+    o.Box = new("Frame", {BackgroundTransparency = 1, BorderSizePixel = 0, Visible = false}, espLayer)
+    o.BoxStroke = stroke(o.Box, WHITE, 1.5, 0)
+    o.Line = lineFrame()
+    o.HBack = new("Frame", {BackgroundColor3 = Color3.new(0, 0, 0), BackgroundTransparency = 0.4,
+        BorderSizePixel = 0, Visible = false}, espLayer)
+    o.HFill = new("Frame", {BorderSizePixel = 0, Visible = false}, espLayer)
+    o.HText = new("TextLabel", {
+        BackgroundTransparency = 1, TextColor3 = WHITE, Font = Enum.Font.GothamBold,
+        TextSize = 12, TextStrokeTransparency = 0.3, Size = UDim2.fromOffset(60, 14),
+        AnchorPoint = Vector2.new(0.5, 0), Visible = false,
+    }, espLayer)
+    o.Bones = {}
+    for i = 1, 14 do o.Bones[i] = lineFrame() end
+    Objects[plr] = o
+end
+
+local function hideESP(o)
+    o.Box.Visible = false
+    o.Line.Visible = false
+    o.HBack.Visible, o.HFill.Visible, o.HText.Visible = false, false, false
+    for _, b in ipairs(o.Bones) do b.Visible = false end
+end
+
+local function removeESP(plr)
+    local o = Objects[plr]
+    if not o then return end
+    pcall(function()
+        o.Box:Destroy(); o.Line:Destroy()
+        o.HBack:Destroy(); o.HFill:Destroy(); o.HText:Destroy()
+        for _, b in ipairs(o.Bones) do b:Destroy() end
+    end)
+    Objects[plr] = nil
+end
+
+for _, p in ipairs(Players:GetPlayers()) do createESP(p) end
+connect(Players.PlayerAdded, createESP)
+connect(Players.PlayerRemoving, removeESP)
+
+-- Limites verticais reais do personagem (cravado, independe da distância)
+local function getYBounds(char)
+    local minY, maxY = math.huge, -math.huge
+    for _, p in ipairs(char:GetChildren()) do
+        if p:IsA("BasePart") then
+            local cf, sz = p.CFrame, p.Size
+            local h = (math.abs(cf.UpVector.Y) * sz.Y + math.abs(cf.RightVector.Y) * sz.X
+                + math.abs(cf.LookVector.Y) * sz.Z) / 2
+            local y = cf.Position.Y
+            if y - h < minY then minY = y - h end
+            if y + h > maxY then maxY = y + h end
+        end
+    end
+    return minY, maxY
+end
+
+local function project(pos)
+    local v = Camera:WorldToViewportPoint(pos)
+    return Vector2.new(v.X, v.Y + S.AjusteY), v.Z
+end
+
+local function updateESP()
+    local size = Camera.ViewportSize
+    for plr, o in pairs(Objects) do
+        local char = plr.Character
+        local hum = char and char:FindFirstChildOfClass("Humanoid")
+        local root = char and char:FindFirstChild("HumanoidRootPart")
+
+        if not (S.ESP and hum and root and hum.Health > 0) then
+            hideESP(o)
+        else
+            local rp = root.Position
+            local minY, maxY = getYBounds(char)
+            local topP, z1 = project(Vector3.new(rp.X, maxY + 0.2, rp.Z))
+            local botP, z2 = project(Vector3.new(rp.X, minY - 0.1, rp.Z))
+
+            if z1 <= 0 or z2 <= 0 or botP.X < -300 or botP.X > size.X + 300
+                or botP.Y < -300 or topP.Y > size.Y + 300 then
+                hideESP(o)
+            else
+                local col = S.EspCor
+                local height = math.max(math.abs(botP.Y - topP.Y), 2)
+                local width = height * 0.55
+                local cx = (topP.X + botP.X) / 2
+                local y = math.min(topP.Y, botP.Y)
+
+                -- Caixa
+                o.Box.Visible = S.Caixa
+                if S.Caixa then
+                    o.Box.Position = UDim2.fromOffset(cx - width / 2, y)
+                    o.Box.Size = UDim2.fromOffset(width, height)
+                    o.BoxStroke.Color = col
+                end
+
+                -- Linha
+                if S.Linha then
+                    setLine(o.Line, Vector2.new(size.X / 2, size.Y), Vector2.new(cx, y + height), 1.5, col)
+                else
+                    o.Line.Visible = false
+                end
+
+                -- Vida
+                if S.Vida then
+                    local pct = math.clamp(hum.Health / math.max(hum.MaxHealth, 1), 0, 1)
+                    o.HBack.Visible, o.HFill.Visible, o.HText.Visible = true, true, true
+                    o.HBack.Position = UDim2.fromOffset(cx - width / 2 - 7, y)
+                    o.HBack.Size = UDim2.fromOffset(4, height)
+                    o.HFill.Position = UDim2.fromOffset(cx - width / 2 - 6, y + height * (1 - pct))
+                    o.HFill.Size = UDim2.fromOffset(2, math.max(height * pct, 0))
+                    o.HFill.BackgroundColor3 = Color3.fromRGB(255, 0, 0):Lerp(Color3.fromRGB(0, 255, 0), pct)
+                    o.HText.Text = math.floor(hum.Health) .. " HP"
+                    o.HText.Position = UDim2.fromOffset(cx, y + height + 2)
+                else
+                    o.HBack.Visible, o.HFill.Visible, o.HText.Visible = false, false, false
+                end
+
+                -- Esqueleto
+                local map = (hum.RigType == Enum.HumanoidRigType.R15) and R15 or R6
+                for i, bone in ipairs(o.Bones) do
+                    local pair = map[i]
+                    local shown = false
+                    if S.Esqueleto and pair then
+                        local a, b = char:FindFirstChild(pair[1]), char:FindFirstChild(pair[2])
+                        if a and b then
+                            local pa, za = project(a.Position)
+                            local pb, zb = project(b.Position)
+                            if za > 0 and zb > 0 then
+                                setLine(bone, pa, pb, 1.5, col)
+                                shown = true
+                            end
+                        end
+                    end
+                    if not shown then bone.Visible = false end
+                end
+            end
+        end
+    end
+end
+
+--// ================= AIMBOT =================
+local rayParams = RaycastParams.new()
+rayParams.FilterType = Enum.RaycastFilterType.Exclude
+
+local function isVisible(part, char)
+    rayParams.FilterDescendantsInstances = {LP.Character, char}
+    local origin = Camera.CFrame.Position
+    return workspace:Raycast(origin, part.Position - origin, rayParams) == nil
+end
+
+local function getTarget()
+    local center = Camera.ViewportSize / 2
+    local best, bestDist = nil, S.FovTam
+    for _, plr in ipairs(Players:GetPlayers()) do
+        if plr ~= LP then
+            local char = plr.Character
+            local hum = char and char:FindFirstChildOfClass("Humanoid")
+            local part = char and ((S.Parte == "Cabeça") and char:FindFirstChild("Head")
+                or char:FindFirstChild("HumanoidRootPart"))
+            if hum and part and hum.Health > 0 then
+                local sameTeam = S.Time and plr.Team ~= nil and plr.Team == LP.Team
+                if not sameTeam then
+                    local sp, on = Camera:WorldToViewportPoint(part.Position)
+                    if on then
+                        local d = (Vector2.new(sp.X, sp.Y) - center).Magnitude
+                        if d < bestDist and (not S.Parede or isVisible(part, char)) then
+                            best, bestDist = part, d
+                        end
+                    end
+                end
+            end
+        end
+    end
+    return best
+end
+
+local BIND_AIM, BIND_ESP = "HubHubAimbot", "HubHubESP"
+
+RunService:BindToRenderStep(BIND_AIM, Enum.RenderPriority.Camera.Value + 1, function()
+    if not running then return end
+    Camera = workspace.CurrentCamera
+
+    -- FOV (invisível quando MostrarFov desligado, mas continua valendo)
+    fovCircle.Visible = S.Aimbot and S.MostrarFov
+    fovCircle.Size = UDim2.fromOffset(S.FovTam * 2, S.FovTam * 2)
+    fovStroke.Color = S.FovCor
+
+    -- Mira
+    cross.Visible = S.MiraOn
+    if S.MiraOn then
+        local sig = table.concat({S.MiraEstilo, S.MiraTam, S.MiraEsp, S.MiraGap, S.MiraCor:ToHex()}, "|")
+        if sig ~= lastSig then
+            lastSig = sig
+            rebuildCross()
+        end
+    end
+
+    if not S.Aimbot then return end
+    local target = getTarget()
+    if target then
+        local cf = Camera.CFrame
+        local goal = CFrame.new(cf.Position, target.Position)
+        Camera.CFrame = cf:Lerp(goal, math.clamp(S.Forca / 100, 0.01, 1))
+    end
+end)
+
+-- ESP roda depois da câmera, para ficar cravado no jogador
+RunService:BindToRenderStep(BIND_ESP, Enum.RenderPriority.Camera.Value + 2, function()
+    if not running then return end
+    Camera = workspace.CurrentCamera
+    updateESP()
+end)
+
+--// ================= CORES DOS BOTÕES DO ROBLOX =================
+local originals = setmetatable({}, {__mode = "k"})
+local touched = {Joy = {}, Pulo = {}, Chat = {}, Logo = {}}
+
+local function isImage(i) return i:IsA("ImageLabel") or i:IsA("ImageButton") end
+
+local function collectImages(root, list)
+    if isImage(root) then table.insert(list, root) end
+    for _, d in ipairs(root:GetDescendants()) do
+        if isImage(d) then table.insert(list, d) end
+    end
+end
+
+local function syncGroup(name, list, on, color)
+    local t = touched[name]
+    if on then
+        for _, inst in ipairs(list) do
+            if originals[inst] == nil then originals[inst] = inst.ImageColor3 end
+            inst.ImageColor3 = color
+            t[inst] = true
+        end
+    else
+        for inst in pairs(t) do
+            if originals[inst] ~= nil then
+                pcall(function() inst.ImageColor3 = originals[inst] end)
+                originals[inst] = nil
+            end
+            t[inst] = nil
+        end
+    end
+end
+
+local function applyRoblox(forceOff)
+    local joy, pulo, chat, logoList = {}, {}, {}, {}
+
+    local pg = LP:FindFirstChildOfClass("PlayerGui")
+    local touch = pg and pg:FindFirstChild("TouchGui")
+    local tcf = touch and touch:FindFirstChild("TouchControlFrame")
+    if tcf then
+        for _, ch in ipairs(tcf:GetChildren()) do
+            local n = ch.Name:lower()
+            if n:find("thumbstick") then collectImages(ch, joy)
+            elseif n:find("jump") then collectImages(ch, pulo) end
+        end
+    end
+
+    local top = CoreGui:FindFirstChild("TopBarApp")
+    if top then
+        for _, d in ipairs(top:GetDescendants()) do
+            if isImage(d) and d.Image ~= "" then
+                local path, p = "", d
+                while p and p ~= top do
+                    path = path .. p.Name:lower() .. "/"
+                    p = p.Parent
+                end
+                if not (path:find("background") or path:find("stroke") or path:find("border")) then
+                    if path:find("chat") then
+                        table.insert(chat, d)
+                    elseif path:find("menu") or path:find("roblox") or path:find("logo") then
+                        table.insert(logoList, d)
+                    end
+                end
+            end
+        end
+    end
+
+    syncGroup("Joy", joy, S.JoyOn and not forceOff, S.JoyCor)
+    syncGroup("Pulo", pulo, S.PuloOn and not forceOff, S.PuloCor)
+    syncGroup("Chat", chat, S.ChatOn and not forceOff, S.ChatCor)
+    syncGroup("Logo", logoList, S.LogoOn and not forceOff, S.LogoCor)
+end
+
+task.spawn(function()
+    while running do
+        pcall(applyRoblox, false)
+        task.wait(0.4)
+    end
+end)
+
+--// ================= FECHAR / LIMPAR =================
+local function cleanup()
+    running = false
+    pcall(function() RunService:UnbindFromRenderStep(BIND_AIM) end)
+    pcall(function() RunService:UnbindFromRenderStep(BIND_ESP) end)
+    pcall(applyRoblox, true)
+    for _, c in ipairs(connections) do pcall(function() c:Disconnect() end) end
+    for plr in pairs(Objects) do removeESP(plr) end
+    pcall(function() gui:Destroy() end)
+end
+env.HubHubCleanup = cleanup
+connect(closeBtn.MouseButton1Click, cleanup)
